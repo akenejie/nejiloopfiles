@@ -55,8 +55,9 @@ OPTIONS:
 
 The source tree is expanded into the destination tree. A folder name, a file
 name or a file content that carries a `nejiloopfiles(X)` marker is expanded
-once per item of the variable; everything else is copied as it is. Files that
-are read as bytes, and only the marker is replaced.
+once per item of the variable; everything else is copied as it is. Files are
+read as bytes and only the marker is replaced, so the encoding does not
+matter.
 
 The destination directory is created if it does not exist, and its contents
 are never emptied. A file of the same name is overwritten, an existing folder
@@ -164,15 +165,10 @@ lists the extensions that are left completely alone:
 }
 ```
 
-A file with one of these extensions is copied byte for byte: the markers
-inside it are not replaced. Such a file is not read by a lookup either. The
-extension is the one after the last dot, and a leading dot is not needed.
+A file with one of these extensions is copied byte for byte and is not read
+by a lookup either.
 
 ### The assignments that are collected (JSON rules)
-
-The configuration file itself is read with the same rules, so comments are
-allowed in it too, and a variable that refers to itself, directly or through
-another variable, is an error.
 
 The collected assignments are read as JSON (`"key": value`):
 
@@ -181,7 +177,6 @@ The collected assignments are read as JSON (`"key": value`):
 - keys must be quoted (`{"tagslug": "a"}`, not `{tagslug: "a"}`)
 - a value is a string or an array of strings. An object is an error (only
   `{"lookup": "path"}` in the configuration file may be an object)
-- `{`, `}`, `,`, `]` and `//` inside a string are just characters
 - comments (`// …` and `/* … */`, the same notation as JSONC) are ignored:
   a commented-out assignment contributes no item, and the braces inside it do
   not affect any other line
@@ -195,37 +190,6 @@ The collected assignments are read as JSON (`"key": value`):
 | `nejiloopfiles(...X)` | every item of `X` as a `"a","b"` list (the outer quotes are dropped, so it dissolves into the string around it: `"nejiloopfiles(...lang)"` → `"ja","en"`) |
 | `nejiloopfiles{"x":1}` | the prefix only is removed; the body is left exactly as it is |
 | `nejiloopfilesa` | `nejiloopfiles` (the escape; the trailing `a` is consumed as the marker. Use it for the word `nejiloopfiles` itself) |
-
-### Where a marker may be written
-
-| Where | What happens |
-|---|---|
-| a folder name | the folder is copied once per item, into a folder named after the item |
-| a file name | the file is written once per item, named `<item><tail>` |
-| a line of a file | the marker is replaced by the current item of the loop around it |
-
-- a name may hold more than one marker, and the text around it stays:
-  `index.nejiloopfiles(lang).html` becomes `index.ja.html`, and
-  `nejiloopfiles(lang)nejiloopfiles()test.txt` becomes `jajatest.txt`. The
-  first marker with a variable name is the loop; the others are filled with
-  the current values
-- in a name, `nejiloopfiles(...X)` and `nejiloopfiles{...}` are not markers:
-  the first is an error (an unknown variable named `...X`), the second is
-  copied as it is
-- in a line of a file, `nejiloopfiles()` is the item of the innermost loop
-  and `nejiloopfiles(X)` is the current item of the loop of `X`. Outside a
-  loop there is no current value: the first item of the variable is used,
-  or nothing at all if the variable was never resolved
-
-### The escape
-
-`nejiloopfilesa` is `nejiloopfiles` with the trailing `a` consumed, so it is
-the way to write the word itself:
-
-```text
-nejiloopfilesa(lang)   →  nejiloopfiles(lang)
-nejiloopfilesaa        →  nejiloopfilesa
-```
 
 ### Object assignments
 
@@ -389,11 +353,15 @@ html(lang=lang)
 ```
 
 Compile it with Pug as usual and the result is an ordinary HTML page, one
-per language:
+per language.
+
+`compiled/ja/index.html`:
 
 ```html
 <!DOCTYPE html><html lang="ja"><head><title>アケネＪ公式サイト</title></head></html>
 ```
+
+`compiled/en/index.html`:
 
 ```html
 <!DOCTYPE html><html lang="en"><head><title>Akenejie Official Site</title></head></html>
@@ -733,8 +701,6 @@ cargo test
 ```
 
 バイナリは `target/release/nejiloopfiles` に出力されます。
-
----
 
 ## ライセンス
 
