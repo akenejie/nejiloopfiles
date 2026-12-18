@@ -1,0 +1,22 @@
+[package]
+name = "nejiloopfiles"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Expand a tree by the data that appears in it — a loop expander for folders, file names and file contents"
+license-file = "LICENSE.md"
+readme = "README.md"
+repository = "https://github.com/akenejie/nejiloopfiles"
+authors = ["Akenejie"]
+keywords = ["expander", "template", "codegen", "static-site", "cli"]
+categories = ["command-line-utilities", "development-tools", "template-engine"]
+
+[[bin]]
+name = "nejiloopfiles"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
