@@ -21,6 +21,9 @@ jobs:
       with:
         components: clippy
 
+    - name: Cache cargo
+      uses: Swatinem/rust-cache@v2
+
     - name: Clippy
       run: cargo clippy --all-targets -- -D warnings
 
@@ -31,43 +34,102 @@ jobs:
     needs: test
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
-          # Linux
+          # Linux: amd64 / arm64 はネイティブ、386 / arm はクロスビルド
+          # （依存なしの純 Rust なので armhf のシステムライブラリは不要）
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+            os_name: linux
+            arch: amd64
             ext: ""
+            apt: ""
+            linker_env: ""
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+            os_name: linux
+            arch: arm64
             ext: ""
-          # Windows
+            apt: ""
+            linker_env: ""
+          - target: armv7-unknown-linux-gnueabihf
+            os: ubuntu-24.04-arm
+            os_name: linux
+            arch: arm
+            ext: ""
+            apt: "gcc-arm-linux-gnueabihf"
+            linker_env: "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc"
+          - target: i686-unknown-linux-gnu
+            os: ubuntu-latest
+            os_name: linux
+            arch: "386"
+            ext: ""
+            apt: "gcc-multilib"
+            linker_env: "CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER=gcc"
+          # Windows: amd64 / arm64
           - target: x86_64-pc-windows-msvc
             os: windows-latest
+            os_name: windows
+            arch: amd64
             ext: ".exe"
-          # macOS
+            apt: ""
+            linker_env: ""
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            os_name: windows
+            arch: arm64
+            ext: ".exe"
+            apt: ""
+            linker_env: ""
+          # macOS: amd64 / arm64
+          # macos-13 (Intel) は 2025 年 12 月に退役済み。macos-15-intel が最後の x64 イメージ
           - target: x86_64-apple-darwin
-            os: macos-13
+            os: macos-15-intel
+            os_name: darwin
+            arch: amd64
             ext: ""
+            apt: ""
+            linker_env: ""
           - target: aarch64-apple-darwin
             os: macos-latest
+            os_name: darwin
+            arch: arm64
             ext: ""
+            apt: ""
+            linker_env: ""
 
     steps:
     - uses: actions/checkout@v4
+
+    - name: Install packages (apt)
+      if: matrix.apt != ''
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ${{ matrix.apt }}
 
     - name: Set up Rust
       uses: dtolnay/rust-toolchain@stable
       with:
         targets: ${{ matrix.target }}
 
+    - name: Cache cargo
+      uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ matrix.target }}
+
     - name: Build
       shell: bash
       env:
         TARGET: ${{ matrix.target }}
+        OS_NAME: ${{ matrix.os_name }}
+        ARCH: ${{ matrix.arch }}
         ARTIFACT_EXT: ${{ matrix.ext }}
+        LINKER_ENV: ${{ matrix.linker_env }}
       run: |
+        if [ -n "$LINKER_ENV" ]; then export "$LINKER_ENV"; fi
         VERSION="$(cargo metadata --no-deps --format-version 1 | grep -o '"version":"[^"]*"' | head -1 | cut -d'"' -f4)"
-        ARTIFACT="nejiloopfiles_${VERSION}_${TARGET}${ARTIFACT_EXT}"
+        ARTIFACT="nejiloopfiles_v${VERSION}_${OS_NAME}_${ARCH}${ARTIFACT_EXT}"
         cargo build --release --locked --target "${TARGET}"
         cp "target/${TARGET}/release/nejiloopfiles${ARTIFACT_EXT}" "${ARTIFACT}"
         echo "artifact=${ARTIFACT}" >> $GITHUB_ENV
