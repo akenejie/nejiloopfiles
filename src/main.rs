@@ -34,7 +34,7 @@
 //       そのまま展開する。ファイル名・内容が変わるのはマーカーだけ。
 //       設定ファイル nejiloopfiles.json は展開先には含めない。
 // ======================================================================
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -178,13 +178,25 @@ fn strip_comments(line: &str, in_block: &mut bool) -> String {
 	out
 }
 
-fn nejiloop_object(line: &str) -> Option<String> {
-	let i = line.find("nejiloopfiles{")?;
-	let start = i + "nejiloopfiles".len();
+// 1 行にある「nejiloopfiles{ … }」をすべて取り出す。
+// 1 行に複数書いても全部集める。
+fn nejiloop_objects(line: &str) -> Vec<String> {
 	let b: Vec<char> = line.chars().collect();
-	let start_char = line[..start].chars().count();
-	let end_char = find_object_end(&b, start_char)?;
-	Some(b[start_char..=end_char].iter().collect())
+	let mark: Vec<char> = "nejiloopfiles{".chars().collect();
+	let mut out: Vec<String> = Vec::new();
+	let mut i = 0;
+	while i + mark.len() <= b.len() {
+		if b[i..i + mark.len()] == mark[..] {
+			let start = i + "nejiloopfiles".len();
+			if let Some(end) = find_object_end(&b, start) {
+				out.push(b[start..=end].iter().collect());
+				i = end + 1;
+				continue;
+			}
+		}
+		i += 1;
+	}
+	out
 }
 
 fn parse_pairs(obj: &str) -> Vec<(String, String)> {
@@ -264,6 +276,17 @@ struct State {
 	resolved: HashMap<String, Vec<String>>,
 	visiting: Vec<String>,
 	pairs: HashMap<PathBuf, Vec<(String, String)>>,
+	// 触らない拡張子（設定の予約キー "exclude"）
+	exclude: HashSet<String>,
+}
+
+// ファイルの拡張子が除外リストにあるか（拡張子なしは対象外）
+fn is_excluded(st: &State, p: &Path) -> bool {
+	let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+	match name.rsplit_once('.') {
+		Some((_, ext)) => st.exclude.contains(&ext.to_lowercase()),
+		None => false,
+	}
 }
 
 // 文字列が「変数を参照するマーカー」なら中の変数名を返す
@@ -390,10 +413,6 @@ fn resolve(st: &mut State, name: &str) -> Vec<String> {
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
 	for e in fs::read_dir(dir).unwrap().filter_map(|e| e.ok()) {
 		let p = e.path();
-		let name = p.file_name().unwrap().to_string_lossy().to_string();
-		if name.starts_with('_') || name.starts_with('.') {
-			continue;
-		}
 		if p.is_dir() {
 			collect_files(&p, out);
 		} else {
@@ -402,10 +421,92 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
 	}
 }
 
-fn parse_marker(name: &str) -> Option<(String, String)> {
-	let inner = name.strip_prefix("nejiloopfiles(")?;
-	let (loopname, tail) = inner.split_once(')')?;
-	Some((loopname.to_string(), tail.to_string()))
+// 名前のマーカー
+enum NamePart {
+	Text(String),
+	Marker(String),
+}
+
+// 名前の中のマーカーを分解する。マーカーは名前のどこにあってもよい
+fn parse_name(name: &str) -> Vec<NamePart> {
+	let mut parts: Vec<NamePart> = Vec::new();
+	let mut rest = name;
+	loop {
+		let Some(i) = rest.find("nejiloopfiles(") else {
+			parts.push(NamePart::Text(rest.to_string()));
+			break;
+		};
+		if i > 0 {
+			parts.push(NamePart::Text(rest[..i].to_string()));
+		}
+		let after = &rest[i + "nejiloopfiles(".len()..];
+		match after.find(')') {
+			Some(j) => {
+				parts.push(NamePart::Marker(after[..j].trim().to_string()));
+				rest = &after[j + 1..];
+			}
+			None => {
+				parts.push(NamePart::Text(rest[i..].to_string()));
+				break;
+			}
+		}
+	}
+	parts
+}
+
+// .loopvar のループ変数をTemps item で埋め、ほかのマーカーを現在値に
+// 置き換えた名前を作る
+fn expand_name(
+	parts: &[NamePart],
+	loopvar: &str,
+	item: &str,
+	stack: &[(String, String)],
+	resolved: &HashMap<String, Vec<String>>,
+) -> String {
+	let mut out = String::new();
+	let mut loop_done = false;
+	for part in parts {
+		match part {
+			NamePart::Text(t) => out.push_str(t),
+			NamePart::Marker(var) => {
+				if !loop_done && var == loopvar {
+					loop_done = true;
+					out.push_str(item);
+				} else if var.is_empty() {
+					// いちばん内側のループのアイテム
+					if let Some((_, v)) = stack.iter().rev().next_back() {
+						out.push_str(v);
+					}
+				} else {
+					let current = stack
+						.iter()
+						.rev()
+						.find(|(k, _)| k == var)
+						.map(|(_, v)| v.clone())
+						.unwrap_or_else(|| {
+							resolved
+								.get(var)
+								.and_then(|v| v.first().cloned())
+								.unwrap_or_default()
+						});
+					out.push_str(&current);
+				}
+			}
+		}
+	}
+	out
+}
+
+// 代入の値は文字列か配列だけ。オブジェクトはエラー
+fn assignment_value_error(key: &str, value: &str, place: &str) -> Option<String> {
+	if value.starts_with('{') {
+		Some(format!(
+			"the value of \"{}\" must be a string or an array — {}",
+			key, place
+		))
+	} else {
+		None
+	}
 }
 
 fn scan_file(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
@@ -413,8 +514,9 @@ fn scan_file(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 	let pairs = match cached {
 		Some(v) => v,
 		None => {
+			// 文字コードは問わない。失われた文字は失われたままにする
 			let src = match fs::read(p) {
-				Ok(bytes) => String::from_utf8(bytes).unwrap_or_default(),
+				Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
 				Err(e) => fail(format!("{}: {}", p.display(), e)),
 			};
 			let mut pairs: Vec<(String, String)> = Vec::new();
@@ -423,8 +525,11 @@ fn scan_file(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 				// コメント（// … と /* … */）は集計しない。文字列内の //
 				// や波括弧はコメント扱いにしない。
 				let code = strip_comments(line, &mut in_block);
-				if let Some(obj) = nejiloop_object(&code) {
+				for obj in nejiloop_objects(&code) {
 					for (k, v) in parse_pairs(&obj) {
+						if let Some(e) = assignment_value_error(&k, &v, &p.display().to_string()) {
+							fail(e);
+						}
 						pairs.push((k, v));
 					}
 				}
@@ -444,7 +549,7 @@ fn scan_file(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 fn scan_path(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 	if p.is_dir() {
 		scan_dir(st, p, varname, items);
-	} else {
+	} else if !is_excluded(st, p) {
 		scan_file(st, p, varname, items);
 	}
 }
@@ -465,6 +570,9 @@ fn scan_dir(st: &mut State, dir: &Path, varname: &str, items: &mut Vec<String>) 
 		.collect();
 	files.sort();
 	for p in files {
+		if is_excluded(st, &p) {
+			continue;
+		}
 		scan_file(st, &p, varname, items);
 	}
 }
@@ -482,30 +590,29 @@ fn collect_value(v: &str, items: &mut Vec<String>) {
 // ---------- ファイル内容の変換 ----------
 
 fn transform(
-	content: &str,
+	content: &[u8],
 	resolved: &HashMap<String, Vec<String>>,
 	stack: &[(String, String)],
-) -> String {
-	let mut out = String::new();
+) -> Vec<u8> {
+	let mut out: Vec<u8> = Vec::new();
 	let mut i = 0;
 	while i < content.len() {
-		if content[i..].starts_with("nejiloopfiles(") {
+		if content[i..].starts_with(b"nejiloopfiles(") {
 			let start = i + "nejiloopfiles(".len();
-			let Some(rel) = content[start..].find(')') else {
-				out.push_str(&content[i..]);
+			let Some(rel) = content[start..].iter().position(|&c| c == b')') else {
+				out.extend_from_slice(&content[i..]);
 				break;
 			};
-			let varname = content[start..start + rel].trim().to_string();
+			let varname = String::from_utf8_lossy(&content[start..start + rel])
+				.trim()
+				.to_string();
 			if varname.is_empty() {
 				match stack.last() {
 					Some((_, item)) => {
-						out.push_str(item);
+						out.extend_from_slice(item.as_bytes());
 						i = start + rel + 1;
 					}
-					None => fail(format!(
-						"nejiloopfiles(): no loop context — {}",
-						content.lines().next().unwrap_or("")
-					)),
+					None => fail("nejiloopfiles(): no loop context".to_string()),
 				}
 			} else if let Some(listname) = varname.strip_prefix("...") {
 				let items = resolved.get(listname).cloned().unwrap_or_default();
@@ -517,13 +624,14 @@ fn transform(
 					.collect::<Vec<_>>()
 					.join(",");
 				let list = if list.len() >= 2 {
-					list[1..list.len() - 1].to_string()
+					&list[1..list.len() - 1]
 				} else {
-					String::new()
+					""
 				};
-				out.push_str(&list);
+				out.extend_from_slice(list.as_bytes());
 				i = start + rel + 1;
 			} else {
+				// 変数の現在値。ループの外では最初に見つかった値（なければ空）
 				let current = stack
 					.iter()
 					.rev()
@@ -535,25 +643,24 @@ fn transform(
 							.and_then(|v| v.first().cloned())
 							.unwrap_or_default()
 					});
-				out.push_str(&current);
+				out.extend_from_slice(current.as_bytes());
 				i = start + rel + 1;
 			}
-		} else if content[i..].starts_with("nejiloopfiles{") {
+		} else if content[i..].starts_with(b"nejiloopfiles{") {
 			// 変数代入として出力（接頭辞だけを消す。中身はそのまま）
 			let start = i + "nejiloopfiles".len();
-			let Some(rel) = content[start..].find('}') else {
-				out.push_str(&content[i..]);
+			let Some(rel) = content[start..].iter().position(|&c| c == b'}') else {
+				out.extend_from_slice(&content[i..]);
 				break;
 			};
-			out.push_str(&content[start..start + rel + 1]);
+			out.extend_from_slice(&content[start..start + rel + 1]);
 			i = start + rel + 1;
-		} else if content[i..].starts_with("nejiloopfilesa") {
-			out.push_str("nejiloopfiles");
+		} else if content[i..].starts_with(b"nejiloopfilesa") {
+			out.extend_from_slice(b"nejiloopfiles");
 			i += "nejiloopfilesa".len();
 		} else {
-			let l = content[i..].chars().next().unwrap().len_utf8();
-			out.push_str(&content[i..i + l]);
-			i += l;
+			out.push(content[i]);
+			i += 1;
 		}
 	}
 	out
@@ -590,61 +697,68 @@ fn expand(st: &mut State, dir: &Path, out: &Path, stack: &[(String, String)]) {
 			}
 			continue;
 		}
-		let Some((loopname, tail)) = parse_marker(&name) else {
-			// マーカーのないフォルダ/ファイル
+		let parts = parse_name(&name);
+		let loopvar = parts.iter().find_map(|p| match p {
+			NamePart::Marker(v) if !v.is_empty() => Some(v.clone()),
+			_ => None,
+		});
+		let Some(loopvar) = loopvar else {
+			// ループのないフォルダ/ファイル（マーカーがあれば現在値に展開）
+			let new_name = expand_name(&parts, "", "", stack, &st.resolved);
 			if fs::metadata(&entry).unwrap().is_dir() {
-				expand(st, &entry, &out.join(&name), stack);
+				expand(st, &entry, &out.join(&new_name), stack);
 			} else {
-				// テキストファイルだけ変換する。UTF-8 でなければそのまま写す
 				let bytes = match fs::read(&entry) {
 					Ok(b) => b,
 					Err(e) => fail(format!("{}: {}", entry.display(), e)),
 				};
-				let dst = out.join(&name);
+				let dst = out.join(&new_name);
 				mkdir_parent(&dst);
-				match String::from_utf8(bytes) {
-					Ok(content) => {
-						let body = transform(&content, &st.resolved, stack);
-						fs::write(&dst, body).unwrap();
-					}
-					Err(e) => {
-						fs::write(&dst, e.into_bytes()).unwrap();
-					}
-				}
+				// 除外した拡張子は中身を触らずそのまま写す
+				let body = if is_excluded(st, &entry) {
+					bytes
+				} else {
+					transform(&bytes, &st.resolved, stack)
+				};
+				fs::write(&dst, body).unwrap();
 			}
 			continue;
+		};
+		// 同じ変数が外側のループにあるなら、その値と同じ値だけになる
+		let items: Vec<String> = match stack.iter().rev().find(|(k, _)| k == &loopvar) {
+			Some((_, v)) => vec![v.clone()],
+			None => resolve(st, &loopvar),
 		};
 		let meta = fs::metadata(&entry).unwrap();
 		if meta.is_dir() {
 			// ループフォルダ: アイテムぶんサブツリーを展開する
-			for item in resolve(st, &loopname) {
+			for item in &items {
 				let mut sub_stack: Vec<(String, String)> = stack.to_vec();
-				sub_stack.push((loopname.clone(), item.clone()));
-				let item_out = out.join(&item);
+				sub_stack.push((loopvar.clone(), item.clone()));
+				let new_name = expand_name(&parts, &loopvar, item, &sub_stack, &st.resolved);
+				let item_out = out.join(&new_name);
 				// ループフォルダ自身の中身を展開する（親フォルダではなく）
 				expand(st, &entry, &item_out, &sub_stack);
 			}
 		} else {
-			// ループファイル: アイテムぶん出力（置られた場所に <アイテム><尾>）
-			// テキストファイルだけ変換する。UTF-8 でなければそのまま写す
+			// ループファイル: アイテムぶん出力（置かれた場所に <アイテム><残り>）
 			let bytes = match fs::read(&entry) {
 				Ok(b) => b,
 				Err(e) => fail(format!("{}: {}", entry.display(), e)),
 			};
-			for item in resolve(st, &loopname) {
+			for item in &items {
 				let mut sub_stack: Vec<(String, String)> = stack.to_vec();
-				sub_stack.push((loopname.clone(), item.clone()));
-				let dst = out.join(format!("{}{}", item, tail));
+				sub_stack.push((loopvar.clone(), item.clone()));
+				let new_name = expand_name(&parts, &loopvar, item, &sub_stack, &st.resolved);
+				let dst = out.join(&new_name);
 				mkdir_parent(&dst);
-				match String::from_utf8(bytes.clone()) {
-					Ok(content) => {
-						let body = transform(&content, &st.resolved, &sub_stack);
-						fs::write(&dst, body).unwrap();
-					}
-					Err(e) => {
-						fs::write(&dst, e.into_bytes()).unwrap();
-					}
-				}
+				// 除外した拡張子は中身を触らずそのまま写す
+				let body = if is_excluded(st, &entry) {
+					bytes.clone()
+				} else {
+					transform(&bytes, &st.resolved, &sub_stack)
+				};
+				fs::write(&dst, body).unwrap();
 			}
 		}
 	}
@@ -673,14 +787,15 @@ fn usage() -> String {
 	s.push_str("    -V, --version        print version\n");
 	s.push_str("\nThe source tree is copied into the destination tree. Folders, file names\n");
 	s.push_str("and file contents that carry a nejiloopfiles(X) marker are expanded once\n");
-	s.push_str("per item of the variable; everything else is copied as it is. Files that\n");
-	s.push_str("are not UTF-8 are copied as they are. The destination tree is created\n");
-	s.push_str("if it does not exist, and it is not cleaned: an existing file is\n");
-	s.push_str("overwritten, a file left over from an older run stays as it is.\n");
+	s.push_str("per item of the variable; everything else is copied as it is. A file is\n");
+	s.push_str("read as bytes and only the marker is replaced, so the encoding does not\n");
+	s.push_str("matter. The destination tree is created if it does not exist, and it is\n");
+	s.push_str("not cleaned: an existing file is overwritten, a file left over from\n");
+	s.push_str("an older run stays as it is.\n");
 	s.push_str("\nMARKERS:\n");
 	for (m, d) in [
 		("nejiloopfiles(X)", "the current value of X"),
-		("nejiloopfiles()", "the item of the innermost loop"),
+		("nejiloopfiles()", "the item of the innermost loop\n                            (nejiloopfiles(lang)nejiloopfiles()\n                            test.txt -> jajatest.txt)"),
 		("nejiloopfiles(...X)", "every item of X as a \"a\",\"b\" list"),
 		(
 			"nejiloopfiles{\"x\":1}",
@@ -696,8 +811,10 @@ fn usage() -> String {
 	s.push_str("\nA folder named nejiloopfiles(X) is copied once per item of X, into a\n");
 	s.push_str("folder named after the item. A file named nejiloopfiles(X).txt becomes\n");
 	s.push_str("ja.txt, en.txt, ... The text around the marker stays, so\n");
-	s.push_str("index.nejiloopfiles(lang).html becomes index.ja.html. Inside a file,\n");
-	s.push_str("nejiloopfiles(lang) becomes the current item. Folders may be nested, so\n");
+	s.push_str("index.nejiloopfiles(lang).html becomes index.ja.html, and a name may\n");
+	s.push_str("hold more than one marker: nejiloopfiles(lang)nejiloopfiles()test.txt\n");
+	s.push_str("becomes jajatest.txt. Inside a file, nejiloopfiles(lang) becomes the\n");
+	s.push_str("current item. Folders may be nested, so\n");
 	s.push_str("nejiloopfiles(lang)/nejiloopfiles(lang2) with\n");
 	s.push_str("\"lang2\": \"nejiloopfiles(...lang)\" gives the four combinations\n");
 	s.push_str("ja/ja, ja/en, en/ja, en/en.\n");
@@ -711,15 +828,21 @@ fn usage() -> String {
 		),
 		(
 			"\"X\": {\"lookup\": \"path\"}",
-			"the items collected from the\n                                        nejiloopfiles{\"x\":1}\n                                        assignments under path. The path\n                                        is relative to the root of the\n                                        source tree, and is used as it\n                                        is, before the expansion",
+			"the items collected from the\n                                        nejiloopfiles{\"x\":1}\n                                        assignments under path. The path\n                                        is relative to the root of the\n                                        source tree, and is used as it\n                                        is, before the expansion. The\n                                        value may be an array of paths",
+		),
+		(
+			"\"exclude\": [\"png\",\"jpg\"]",
+			"a reserved key. The files with these\n                                        extensions are copied byte for byte:\n                                        the markers inside them are left\n                                        alone, and they are not read by a\n                                        lookup either",
 		),
 	] {
 		s.push_str(&format!("    {k:<33}{d}\n"));
 	}
 	s.push_str("\nAn assignment in a file is written as\n");
 	s.push_str("nejiloopfiles{\"x\": \"a\"} and is collected by the lookup\n");
-	s.push_str("of the same key. The files directly under the path are read, in name\n");
-	s.push_str("order.\n");
+	s.push_str("of the same key. The value is a string or an array of strings; an object\n");
+	s.push_str("is an error. Several assignments may be written on one line. The\n");
+	s.push_str("files directly under the path are read, in name order, whatever their\n");
+	s.push_str("encoding is.\n");
 	s.push_str("\nAn unknown variable, a broken configuration file or a missing lookup is an\n");
 	s.push_str("error: the message goes to stderr and the exit status is 1.\n");
 	s.push_str("\nEXAMPLE:\n    $ nejiloopfiles --input src --output out\n");
@@ -775,22 +898,84 @@ fn main() {
 		resolved: HashMap::new(),
 		visiting: Vec::new(),
 		pairs: HashMap::new(),
+		exclude: HashSet::new(),
 	};
 	for (k, v) in parse_pairs(&cfg) {
+		// 予約キー "exclude" は触らない拡張子の一覧
+		if k == "exclude" {
+			let list = if v.starts_with('[') {
+				array_items(&v)
+			} else {
+				vec![v.trim_matches('"').to_string()]
+			};
+			for e in list {
+				if e.starts_with('{') || e.starts_with('[') {
+					fail(format!(
+						"the extension of \"exclude\" must be a string — {}",
+						cfg_path.display()
+					));
+				}
+				let e = e.trim().trim_start_matches('.').to_lowercase();
+				if !e.is_empty() {
+					st.exclude.insert(e);
+				}
+			}
+			continue;
+		}
 		if v.starts_with('[') {
-			st.defs.insert(k, VarDef::Array(array_items(&v)));
+			// 配列の要素は文字列だけ
+			let items = array_items(&v);
+			for it in &items {
+				if it.starts_with('{') || it.starts_with('[') {
+					fail(format!(
+						"the item of \"{}\" must be a string — {}",
+						k,
+						cfg_path.display()
+					));
+				}
+			}
+			st.defs.insert(k, VarDef::Array(items));
 		} else if v.starts_with('{') {
+			// オブジェクトは {"lookup": "path"} だけ
 			let inner = v
 				.trim()
 				.trim_start_matches('{')
 				.trim_end_matches('}')
 				.to_string();
-			let dirs = parse_pairs(&inner)
+			let lookup = parse_pairs(&inner)
 				.iter()
 				.find(|(k, _)| k == "lookup")
-				.map(|(_, v)| v.trim_matches('"').to_string())
-				.unwrap_or_default();
-			st.defs.insert(k, VarDef::Scan(vec![dirs]));
+				.map(|(_, v)| v.clone());
+			let Some(lookup) = lookup else {
+				fail(format!(
+					"the value of \"{}\" must be a string, an array, or {{\"lookup\": \"path\"}} — {}",
+					k,
+					cfg_path.display()
+				));
+			};
+			// lookup の値はパス（文字列）、またはパスの配列
+			let dirs = if lookup.trim_start().starts_with('[') {
+				let items = array_items(&lookup);
+				for it in &items {
+					if it.starts_with('{') || it.starts_with('[') {
+						fail(format!(
+							"the path of \"{}\" must be a string — {}",
+							k,
+							cfg_path.display()
+						));
+					}
+				}
+				items
+			} else if lookup.trim_start().starts_with('{') {
+				fail(format!(
+					"the path of \"{}\" must be a string or an array of paths — {}",
+					k,
+					cfg_path.display()
+				));
+			} else {
+				vec![lookup.trim_matches('"').to_string()]
+			};
+			st.defs.insert(k, VarDef::Scan(dirs));
 		} else {
 			st.defs
 				.insert(k, VarDef::Alias(v.trim_matches('"').to_string()));
@@ -882,9 +1067,36 @@ mod tests {
 	}
 
 	#[test]
-	fn marker_object_is_extracted_with_its_body() {
-		let got = nejiloop_object("x = nejiloopfiles{ \"a\": \"}\" };").unwrap();
-		assert_eq!(got, "{ \"a\": \"}\" }");
+	fn marker_objects_are_extracted_with_their_body() {
+		let got = nejiloop_objects("x = nejiloopfiles{ \"a\": \"}\" };");
+		assert_eq!(got, vec!["{ \"a\": \"}\" }".to_string()]);
+	}
+
+	#[test]
+	fn an_object_value_is_not_allowed_in_an_assignment() {
+		// 代入の値は文字列か配列だけ。オブジェクトはエラー
+		let v = parse_pairs("{ \"x\": {\"k\":\"v\"} }");
+		assert_eq!(v.len(), 1);
+		assert!(assignment_value_error(&v[0].0, &v[0].1, "a.txt").is_some());
+		// 文字列と配列は問題ない
+		let v = parse_pairs("{ \"x\": \"one\" }");
+		assert!(assignment_value_error(&v[0].0, &v[0].1, "a.txt").is_none());
+		let v = parse_pairs("{ \"x\": [\"one\",\"two\"] }");
+		assert!(assignment_value_error(&v[0].0, &v[0].1, "a.txt").is_none());
+	}
+
+	#[test]
+	fn several_markers_in_one_line_are_all_extracted() {
+		let got = nejiloop_objects(
+			"nejiloopfiles{ \"x\": \"one\" }, nejiloopfiles{ \"x\": \"two\" }",
+		);
+		assert_eq!(
+			got,
+			vec![
+				"{ \"x\": \"one\" }".to_string(),
+				"{ \"x\": \"two\" }".to_string()
+			]
+		);
 	}
 
 	#[test]
@@ -893,11 +1105,11 @@ mod tests {
 		resolved.insert("lang".to_string(), vec!["ja".to_string(), "en".to_string()]);
 		let stack = vec![("lang".to_string(), "ja".to_string())];
 		let got = transform(
-			"const user = nejiloopfiles{ \"a\": \"b } c\" };",
+			b"const user = nejiloopfiles{ \"a\": \"b } c\" };",
 			&resolved,
 			&stack,
 		);
-		assert_eq!(got, "const user = { \"a\": \"b } c\" };");
+		assert_eq!(got, b"const user = { \"a\": \"b } c\" };");
 	}
 
 	#[test]
@@ -905,20 +1117,20 @@ mod tests {
 		let mut resolved = HashMap::new();
 		resolved.insert("lang".to_string(), vec!["ja".to_string(), "en".to_string()]);
 		let stack = vec![("lang".to_string(), "ja".to_string())];
-		assert_eq!(transform("nejiloopfiles(lang)", &resolved, &stack), "ja");
+		assert_eq!(transform(b"nejiloopfiles(lang)", &resolved, &stack), b"ja");
 		// Spread 形は引用符の外側だけが外れ、文字列の中に溶ける
 		assert_eq!(
-			transform("nejiloopfiles(...lang)", &resolved, &stack),
-			"ja\",\"en"
+			transform(b"nejiloopfiles(...lang)", &resolved, &stack),
+			b"ja\",\"en"
 		);
 		assert_eq!(
-			transform("\"nejiloopfiles(...lang)\"", &resolved, &stack),
-			"\"ja\",\"en\""
+			transform(b"\"nejiloopfiles(...lang)\"", &resolved, &stack),
+			b"\"ja\",\"en\""
 		);
-		assert_eq!(transform("nejiloopfiles()", &resolved, &stack), "ja");
+		assert_eq!(transform(b"nejiloopfiles()", &resolved, &stack), b"ja");
 		assert_eq!(
-			transform("nejiloopfilesa", &resolved, &stack),
-			"nejiloopfiles"
+			transform(b"nejiloopfilesa", &resolved, &stack),
+			b"nejiloopfiles"
 		);
 	}
 
@@ -933,6 +1145,7 @@ mod tests {
 			resolved: HashMap::new(),
 			visiting: Vec::new(),
 			pairs: HashMap::new(),
+			exclude: HashSet::new(),
 		}
 	}
 
@@ -1005,10 +1218,37 @@ mod tests {
 
 	#[test]
 	fn file_name_markers_are_parsed() {
+		// マーカーは名前のどこにあってもよい
+		let parts = parse_name("nejiloopfiles(lang).txt");
+		assert_eq!(parts.len(), 2);
+		assert!(matches!(&parts[0], NamePart::Marker(v) if v == "lang"));
+		assert!(matches!(&parts[1], NamePart::Text(t) if t == ".txt"));
+		// 名前の中のマーカーは 1 つに限らない
+		let parts = parse_name("nejiloopfiles(lang)nejiloopfiles()test.txt");
+		assert_eq!(parts.len(), 3);
+		assert!(matches!(&parts[0], NamePart::Marker(v) if v == "lang"));
+		assert!(matches!(&parts[1], NamePart::Marker(v) if v.is_empty()));
+		assert!(matches!(&parts[2], NamePart::Text(t) if t == "test.txt"));
+		// マーカーのない名前
+		let parts = parse_name("plain.txt");
+		assert_eq!(parts.len(), 1);
+		assert!(matches!(&parts[0], NamePart::Text(t) if t == "plain.txt"));
+	}
+
+	#[test]
+	fn a_name_with_markers_is_expanded() {
+		let mut resolved = HashMap::new();
+		resolved.insert("lang".to_string(), vec!["ja".to_string(), "en".to_string()]);
+		let stack = vec![("lang".to_string(), "ja".to_string())];
+		let parts = parse_name("nejiloopfiles(lang)nejiloopfiles()test.txt");
 		assert_eq!(
-			parse_marker("nejiloopfiles(lang).txt"),
-			Some(("lang".to_string(), ".txt".to_string()))
+			expand_name(&parts, "lang", "ja", &stack, &resolved),
+			"jajatest.txt"
 		);
-		assert_eq!(parse_marker("plain.txt"), None);
+		let parts = parse_name("index.nejiloopfiles(lang).html");
+		assert_eq!(
+			expand_name(&parts, "lang", "ja", &stack, &resolved),
+			"index.ja.html"
+		);
 	}
 }

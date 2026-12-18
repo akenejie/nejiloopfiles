@@ -3,8 +3,9 @@
 **One source tree into n output trees — folder names and file names included.**
 
 `nejiloopfiles` expands a source tree into an output tree. Put the marker
-`nejiloopfiles(lang)` in a folder name, a file name, or a line of a file,
-and that part is made once per item of `lang`:
+`nejiloopfiles(lang)` in a folder name or a file name, and that folder or
+file is made once per item of `lang`. Put it in a line of a file, and it
+becomes the current item:
 
 ```text
 src/nejiloopfiles(lang)/index.html     ← lang = ["ja", "en"]
@@ -52,15 +53,18 @@ OPTIONS:
     -V, --version        print version
 ```
 
-The source tree is copied into the destination tree. Folders, file names and
-file contents that carry a `nejiloopfiles(X)` marker are expanded once per
-item of the variable; everything else is copied as it is. Files that are not
-UTF-8 are copied as they are. The destination tree is created if it does not
-exist, and it is not cleaned: an existing file is overwritten, an existing
-folder is merged into, a file left over from an older run stays as it is.
+The source tree is expanded into the destination tree. A folder name, a file
+name or a file content that carries a `nejiloopfiles(X)` marker is expanded
+once per item of the variable; everything else is copied as it is. Files that
+are read as bytes, and only the marker is replaced.
 
-An unknown variable, a broken configuration file or a missing lookup is an
-error. Errors are written to stderr and the exit status is 1.
+The destination directory is created if it does not exist, and its contents
+are never emptied. A file of the same name is overwritten, an existing folder
+is merged into, and a file left over from an older run stays as it is.
+
+An undefined variable, a malformed configuration file, or a `lookup` path
+that does not exist is an error. Errors are written to stderr and the exit
+status is 1.
 
 ## Configuration
 
@@ -80,7 +84,8 @@ copied into the destination tree.
 | `"X": ["a","b"]` | fixed items (the loop runs twice). An element that is a spread marker (`"nejiloopfiles(...Y)"`) is replaced by the items of `Y` |
 | `"X": "nejiloopfiles(...Y)"` | the items of `Y` (an alias) |
 | `"X": "some text"` | one item, the text itself — even when a variable of that name exists |
-| `"X": {"lookup": [...]}` | items collected from the `nejiloopfiles{"x":1}` assignments in the given path (a file or a directory). See [What a lookup collects](#what-a-lookup-collects) |
+| `"X": {"lookup": "path"}` | items collected from the `nejiloopfiles{"x":1}` assignments in the given path (a file or a directory). The value may be an array of paths. See [What a lookup collects](#what-a-lookup-collects) |
+| `"exclude": ["png","jpg"]` | a reserved key: the files with these extensions are left alone. See [Files that are left alone](#files-that-are-left-alone) |
 
 The configuration file is never expanded: its values are read as they are.
 Only the tree is expanded.
@@ -119,7 +124,8 @@ used twice in one path repeats the same value.
 
 A lookup path is a file or a directory, relative to the root of the source
 tree — the directory that holds `nejiloopfiles.json` — and is used as it
-is, before the expansion.
+is, before the expansion. The value may be an array of paths, and all of
+them are read.
 
 If the path is a directory, every file in it is read. In each
 file every `nejiloopfiles{...}` assignment is read, and the ones whose key
@@ -128,22 +134,53 @@ is the name of the variable give their value:
 ```text
 src/lookup/
 	a.txt     ← nejiloopfiles{ "x": "one" }, nejiloopfiles{ "x": "two" }
-	b.txt     ← nejiloopfiles{ "x": "three" }, nejiloopfiles{ "y": "…" }
+	b.txt     ← nejiloopfiles{ "x": ["three", "four"] }, nejiloopfiles{ "y": "…" }
 ```
 
-With `"x": {"lookup": "lookup"}` the items of `x` are `one`, `two` and
-`three`. The assignment of `y` belongs to another variable and is left
-alone. A subdirectory of the path is not searched. A file that is not UTF-8
-is ignored.
+With `"x": {"lookup": "lookup"}` the items of `x` are `one`, `two`, `three`
+and `four`. The assignment of `y` belongs to another variable and is left
+alone. A subdirectory of the path is not searched. The encoding of the
+files does not matter: every file is read.
+
+With `"*"` as the path, the whole source tree is walked, recursively, and
+every file in it is read — including the ones whose name starts with `_` or
+`.`. A wildcard other than `*` is not a wildcard: the path is used as it
+is.
+
+### Files that are left alone
+
+A file is read as bytes, and only the marker is replaced. The encoding of
+the file does not matter: a Shift-JIS file and a PNG file are written back
+with every byte but the marker as it was.
+
+Sometimes even that is not wanted — a picture may happen to contain the
+text `nejiloopfiles`. The reserved key `exclude` in the configuration file
+lists the extensions that are left completely alone:
+
+```json
+{
+	"lang": ["ja", "en"],
+	"exclude": ["png", "jpg", "gif"]
+}
+```
+
+A file with one of these extensions is copied byte for byte: the markers
+inside it are not replaced. Such a file is not read by a lookup either. The
+extension is the one after the last dot, and a leading dot is not needed.
 
 ### The assignments that are collected (JSON rules)
+
+The configuration file itself is read with the same rules, so comments are
+allowed in it too, and a variable that refers to itself, directly or through
+another variable, is an error.
 
 The collected assignments are read as JSON (`"key": value`):
 
 - strings are always in double quotes — that is what RFC 8259 says, and
   single quotes are not valid JSON, so they are not read
 - keys must be quoted (`{"tagslug": "a"}`, not `{tagslug: "a"}`)
-- a value may be a string, an array, or an object
+- a value is a string or an array of strings. An object is an error (only
+  `{"lookup": "path"}` in the configuration file may be an object)
 - `{`, `}`, `,`, `]` and `//` inside a string are just characters
 - comments (`// …` and `/* … */`, the same notation as JSONC) are ignored:
   a commented-out assignment contributes no item, and the braces inside it do
@@ -153,11 +190,42 @@ The collected assignments are read as JSON (`"key": value`):
 
 | Notation | Expansion |
 |---|---|
-| `nejiloopfiles()` | the item of the innermost loop (`nejiloopfiles(lang)nejiloopfiles()test.txt` → `jatest.txt`) |
+| `nejiloopfiles()` | the item of the innermost loop (`nejiloopfiles(lang)test.txt` → `jatest.txt`) |
 | `nejiloopfiles(X)` | the current value of `X` (`nejiloopfiles(lang)` → `ja`) |
 | `nejiloopfiles(...X)` | every item of `X` as a `"a","b"` list (the outer quotes are dropped, so it dissolves into the string around it: `"nejiloopfiles(...lang)"` → `"ja","en"`) |
 | `nejiloopfiles{"x":1}` | the prefix only is removed; the body is left exactly as it is |
 | `nejiloopfilesa` | `nejiloopfiles` (the escape; the trailing `a` is consumed as the marker. Use it for the word `nejiloopfiles` itself) |
+
+### Where a marker may be written
+
+| Where | What happens |
+|---|---|
+| a folder name | the folder is copied once per item, into a folder named after the item |
+| a file name | the file is written once per item, named `<item><tail>` |
+| a line of a file | the marker is replaced by the current item of the loop around it |
+
+- a name may hold more than one marker, and the text around it stays:
+  `index.nejiloopfiles(lang).html` becomes `index.ja.html`, and
+  `nejiloopfiles(lang)nejiloopfiles()test.txt` becomes `jajatest.txt`. The
+  first marker with a variable name is the loop; the others are filled with
+  the current values
+- in a name, `nejiloopfiles(...X)` and `nejiloopfiles{...}` are not markers:
+  the first is an error (an unknown variable named `...X`), the second is
+  copied as it is
+- in a line of a file, `nejiloopfiles()` is the item of the innermost loop
+  and `nejiloopfiles(X)` is the current item of the loop of `X`. Outside a
+  loop there is no current value: the first item of the variable is used,
+  or nothing at all if the variable was never resolved
+
+### The escape
+
+`nejiloopfilesa` is `nejiloopfiles` with the trailing `a` consumed, so it is
+the way to write the word itself:
+
+```text
+nejiloopfilesa(lang)   →  nejiloopfiles(lang)
+nejiloopfilesaa        →  nejiloopfilesa
+```
 
 ### Object assignments
 
@@ -263,7 +331,7 @@ out/
 - the articles were copied into both languages, and `nejiloopfiles.json` was
   not copied at all
 - the same variable twice in one path repeats the same value (it is not a
-  cross product; use an alias such as `nejiloopfiles(lang)nejiloopfiles(lang2)`
+  cross product; use an alias such as `nejiloopfiles(lang)/nejiloopfiles(lang2)`
   when you need one)
 - every folder and file is expanded, including hidden ones and those whose
   name starts with `_`. Only the markers change anything.
@@ -349,8 +417,7 @@ The binary is written to `target/release/nejiloopfiles`.
 ## License
 
 This repository is licensed under the **Material Equivalence Public
-License, version 0.3 (MEPLv0.3)** — 物理的等価交換パブリックライセンス
-バージョン 0.3. The full text is in `LICENSE.md`.
+License, version 0.3 (MEPLv0.3)**. The full text is in `LICENSE.md`.
 
 Copyright © 2026 アケネＪ / Akenejie
 
@@ -362,7 +429,7 @@ This software is provided “as is”, without warranty of any kind.
 
 **1つのソースツリーを n 個のツリーに。フォルダ名もファイル名も。**
 
-`nejiloopfiles` は、展開元ツリーを出力ツリーへ展開するツールです。フォルダ名やファイル名、あるいはファイル内の1行に `nejiloopfiles(lang)` と書いておくと、そこが `lang` の要素数だけ展開されます。
+`nejiloopfiles` は、展開元ツリーを出力ツリーへ展開するツールです。フォルダ名やファイル名に `nejiloopfiles(lang)` を含ませておくと、そこが `lang` の各要素に変化したものがそれぞれ作成されます。あるいはファイル内のどこかに `nejiloopfiles(lang)` を書いておくと、そこは現在の値になります。
 
 ```text
 src/nejiloopfiles(lang)/index.html     ← lang = ["ja", "en"]
@@ -399,7 +466,7 @@ OPTIONS:
     -V, --version        print version
 ```
 
-展開元ツリーを出力ツリーへ展開します。`nejiloopfiles(X)` マーカーを含むフォルダ名・ファイル名・ファイル内容は、変数の要素数だけ展開され、それ以外はそのままコピーされます。UTF-8 でないファイルも手を加えずコピーされます。
+展開元ツリーを出力ツリーへ展開します。`nejiloopfiles(X)` マーカーを含むフォルダ名・ファイル名・ファイル内容は、変数の要素数だけ展開され、それ以外はそのままコピーされます。ファイルはバイト列として読み込み、マーカーの部分だけを置換するため、文字コードは問いません。
 
 出力先ディレクトリが存在しない場合は自動で作成されますが、既存の中身が空にされることはありません。同名のファイルは上書きされ、既存のフォルダには中身がマージされます。前回の実行から残っているファイルもそのまま残ります。
 
@@ -422,7 +489,8 @@ OPTIONS:
 | `"X": ["a","b"]` | 固定の要素リスト（2回ループ）。要素がスプレッドマーカー（`"nejiloopfiles(...Y)"`）の場合は、`Y` の要素が展開されます |
 | `"X": "nejiloopfiles(...Y)"` | `Y` の要素を参照（エイリアス） |
 | `"X": "ただの文字列"` | その文字列 1 つだけ（同名の変数があっても参照にはなりません） |
-| `"X": {"lookup": [...]}` | 指定パス（ファイルまたはディレクトリ）内の `nejiloopfiles{"x":1}` 代入から要素を集めます。詳細は [lookup が集めるもの](#lookup-が集めるもの) を参照してください |
+| `"X": {"lookup": "path"}` | 指定パス（ファイルまたはディレクトリ）内の `nejiloopfiles{"x":1}` 代入から要素を集めます。値にはパスの配列も書けます。詳細は [lookup が集めるもの](#lookup-が集めるもの) を参照してください |
+| `"exclude": ["png","jpg"]` | 予約キー。この拡張子のファイルは触らずそのまま出力します。詳細は [触らないファイル](#触らないファイル) を参照してください |
 
 設定ファイル自体は展開対象ではありません。値はそのまま読み込まれ、展開されるのはツリーだけです。
 
@@ -445,17 +513,34 @@ OPTIONS:
 
 ### lookup が集めるもの
 
-`lookup` に指定するパスはファイルでもディレクトリでもかまいません。展開元ツリー（`nejiloopfiles.json` があるディレクトリ）のルートを起点とし、展開前のパスをそのまま使います。
+`lookup` に指定するパスはファイルでもディレクトリでもかまいません。展開元ツリー（`nejiloopfiles.json` があるディレクトリ）のルートを起点とし、展開前のパスをそのまま使います。値にはパスの配列も書けます（その場合はすべて読み込みます）。
 
 パスがディレクトリの場合は、その中にあるすべてのファイルを読み込みます。ファイル内の `nejiloopfiles{...}` 代入をすべて調べ、キーが変数名と一致した値がその変数の要素として追加されます。
 
 ```text
 src/lookup/
 	a.txt     ← nejiloopfiles{ "x": "one" }, nejiloopfiles{ "x": "two" }
-	b.txt     ← nejiloopfiles{ "x": "three" }, nejiloopfiles{ "y": "…" }
+	b.txt     ← nejiloopfiles{ "x": ["three", "four"] }, nejiloopfiles{ "y": "…" }
 ```
 
-`"x": {"lookup": "lookup"}` とした場合、`x` の要素は `one`、`two`、`three` になります。`y` の代入は別の変数用なので無視されます。なお、サブディレクトリ内は探索せず、UTF-8 でないファイルも無視します。
+`"x": {"lookup": "lookup"}` とした場合、`x` の要素は `one`、`two`、`three`、`four` になります。`y` の代入は別の変数用なので無視されます。なお、サブディレクトリ内は探索せず、ファイルの文字コードは問いません（すべてのファイルを読み込みます）。
+
+パスに `"*"` を指定した場合は、展開元ツリー全体を再帰的に走査し、その中のすべてのファイルを読みます（`_` や `.` で始まるファイルも読みます）。`*` 以外のワイルドカードはワイルドカードではなく、パスそのままとして扱われます。
+
+### 触らないファイル
+
+ファイルはバイナリとして読み込み、`nejiloopfiles` が含まれる部分だけを置換します。文字コードは問いません。Shift-JIS のファイルでも PNG のファイルでも、関係のないバイトはそのまま出力されます。
+
+そのため、ファイルの種類によって `nejiloopfiles` に置換したくなければ（画像の中に `nejiloopfiles` に相当するバイト列が偶然入っている場合など）。設定ファイルの予約キー `exclude` に、置換対象としたくない拡張子を書きます。
+
+```json
+{
+	"lang": ["ja", "en"],
+	"exclude": ["png", "jpg", "gif"]
+}
+```
+
+この拡張子のファイルは 1 バイトも変えずそのままコピーされ、lookup でも読みません。
 
 ### 収集される代入の書き方（JSON 規則）
 
@@ -463,15 +548,14 @@ src/lookup/
 
 - 文字列は必ずダブルクォーテーション `"` で囲みます（RFC 8259 の JSON 仕様に従うため、シングルクォーテーション `'…'` は不正として読み込まれません）
 - キーは必ず引用符で囲みます（例：`{"tagslug": "a"}`）
-- 値は文字列・配列・オブジェクトのいずれでもかまいません
-- 文字列内の `{` `}` `,` `]` `//` は、単なる文字として扱われます
+- 値は文字列または文字列の配列とする必要があり、オブジェクトはエラーになります（設定ファイルの `{"lookup": "path"}` だけは特別にオブジェクトを使えます）
 - コメント（JSONC と同様の `// …` および `/* … */`）は無視されます。コメントアウトされた代入は要素として収集されず、その中の波括弧が他の行に影響することもありません
 
 ## マーカーの記法
 
 | 記法 | 展開結果 |
 |---|---|
-| `nejiloopfiles()` | 最も内側のループの現在の値（例：`nejiloopfiles(lang)nejiloopfiles()test.txt` → `jatest.txt`） |
+| `nejiloopfiles()` | 最も内側のループの現在の値（例：`nejiloopfiles(lang)test.txt` → `jatest.txt`） |
 | `nejiloopfiles(X)` | `X` の現在の値（例：`nejiloopfiles(lang)` → `ja`） |
 | `nejiloopfiles(...X)` | `X` の全要素を `"a","b"` 形式で展開（外側の引用符が外れるため、そのまま文字列の中に展開されます。例：`"nejiloopfiles(...lang)"` → `"ja","en"`） |
 | `nejiloopfiles{"x":1}` | 接頭辞だけを取り除き、中身は一切解釈せずそのまま残します |
@@ -571,7 +655,7 @@ out/
 - `lang` のループが `ja/` と `en/` を作成し、その配下のファイルは両方にコピーされます
 - ファイル名のマーカーは各要素の値に、ファイル内容のマーカーは現在の値に置き換えられます
 - 記事は両方の言語にコピーされ、`nejiloopfiles.json` はコピーされません
-- 同じ変数を1つのパスに2回使うと、同じ値が2回入ります（直積にはなりません。直積が必要な場合は `nejiloopfiles(lang)nejiloopfiles(lang2)` のように別変数を用意します）
+- 同じ変数を1つのパスに2回使うと、同じ値が2回入ります（交差積にはなりません。交差積が必要な場合は `nejiloopfiles(lang)/nejiloopfiles(lang2)` のように別変数を用意します）
 - 隠しファイルや `_` で始まるものも含め、すべてのフォルダ・ファイルが対象になります。置き換わるのはマーカーだけです
 
 ### Pug との組み合わせ
@@ -623,11 +707,15 @@ html(lang=lang)
 			+en Akenejie Official Site
 ```
 
-あとはふつうに Pug でコンパイルすれば、言語ごとの HTML ページになります。
+あとは Pug でコンパイルすれば、言語ごとの HTML ページになります。
+
+`compiled/ja/index.html`:
 
 ```html
 <!DOCTYPE html><html lang="ja"><head><title>アケネＪ公式サイト</title></head></html>
 ```
+
+`compiled/en/index.html`:
 
 ```html
 <!DOCTYPE html><html lang="en"><head><title>Akenejie Official Site</title></head></html>
