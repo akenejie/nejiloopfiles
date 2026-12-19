@@ -818,7 +818,7 @@ fn usage() -> String {
 		("nejiloopfiles()", "the item of the innermost loop\n                            (nejiloopfiles(lang)nejiloopfiles()\n                            test.txt -> jajatest.txt)"),
 		("nejiloopfiles(...X)", "every item of X as a \"a\",\"b\" list"),
 		(
-			"nejiloopfiles{\"x\":1}",
+			"nejiloopfiles{\"x\":\"a\"}",
 			"the prefix only is removed; the body is\n                            left exactly as it is",
 		),
 		(
@@ -826,7 +826,7 @@ fn usage() -> String {
 			"nejiloopfiles (the escape, for the word\n                            \"nejiloopfiles\" itself)",
 		),
 	] {
-		s.push_str(&format!("    {m:<22}{d}\n"));
+		s.push_str(&format!("    {m:<24}{d}\n"));
 	}
 	s.push_str("\nA folder named nejiloopfiles(X) is copied once per item of X, into a\n");
 	s.push_str("folder named after the item. A file named nejiloopfiles(X).txt becomes\n");
@@ -834,9 +834,9 @@ fn usage() -> String {
 	s.push_str("index.nejiloopfiles(lang).html becomes index.ja.html, and a name may\n");
 	s.push_str("hold more than one marker: nejiloopfiles(lang)nejiloopfiles()test.txt\n");
 	s.push_str("becomes jajatest.txt. Inside a file, nejiloopfiles(lang) becomes the\n");
-	s.push_str("current item; outside a loop there is no current value, and the\n");
-	s.push_str("first item of the variable is used, and nothing at all if the\n");
-	s.push_str("variable has no items. Folders may be nested, so\n");
+	s.push_str("current item; outside a loop nejiloopfiles(X) has no current\n");
+	s.push_str("value: the first item of the variable is used, and nothing at\n");
+	s.push_str("all if the variable has no items. Folders may be nested, so\n");
 	s.push_str("nejiloopfiles(lang)/nejiloopfiles(lang2) with\n");
 	s.push_str("\"lang2\": \"nejiloopfiles(...lang)\" gives the four combinations\n");
 	s.push_str("ja/ja, ja/en, en/ja, en/en.\n");

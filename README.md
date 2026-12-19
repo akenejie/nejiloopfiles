@@ -188,7 +188,7 @@ They are read as JSON (`"key": value`):
   not affect any other line
 
 The assignments of the other keys are left alone: their values are not read
-at all. The `nejiloopfiles{...}` marker only removes its prefix and does not interpret the body either — see [Object assignments](#object-assignments) — so a JavaScript object with a number in it is fine as long as its key is not the name of the variable.
+at all. The `nejiloopfiles{...}` marker only removes its prefix and does not interpret the body either — see [Object assignments](#object-assignments) — so a JavaScript object with a number in it is fine as long as none of its keys matches a variable name.
 
 ## Marker syntax
 
@@ -200,7 +200,7 @@ at all. The `nejiloopfiles{...}` marker only removes its prefix and does not int
 | `nejiloopfiles{"x":"a"}` | the prefix only is removed; the body is left exactly as it is |
 | `nejiloopfilesa` | `nejiloopfiles` (the escape; the trailing `a` is consumed as the marker. Use it for the word `nejiloopfiles` itself) |
 
-Outside a loop there is no current value: the first item of the variable is used, and nothing at all if the variable has no items.
+Outside a loop, `nejiloopfiles(X)` has no current value: the first item of the variable is used, and nothing at all if the variable has no items.
 
 ### Object assignments
 
