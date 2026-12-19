@@ -835,7 +835,8 @@ fn usage() -> String {
 	s.push_str("hold more than one marker: nejiloopfiles(lang)nejiloopfiles()test.txt\n");
 	s.push_str("becomes jajatest.txt. Inside a file, nejiloopfiles(lang) becomes the\n");
 	s.push_str("current item; outside a loop there is no current value, and the\n");
-	s.push_str("first item of the variable is used. Folders may be nested, so\n");
+	s.push_str("first item of the variable is used, and nothing at all if the\n");
+	s.push_str("variable has no items. Folders may be nested, so\n");
 	s.push_str("nejiloopfiles(lang)/nejiloopfiles(lang2) with\n");
 	s.push_str("\"lang2\": \"nejiloopfiles(...lang)\" gives the four combinations\n");
 	s.push_str("ja/ja, ja/en, en/ja, en/en.\n");

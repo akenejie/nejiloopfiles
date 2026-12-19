@@ -1,6 +1,10 @@
 # nejiloopfiles (English)
 
-**One source tree into n output trees — folder names and file names included.**
+Have you ever needed to generate n files from a single source file? In programming languages, think of cross-compiling one codebase for amd64 and arm64, or for Linux, Windows, and macOS.
+
+That works when your compiler or library supports cross-platform builds. But what if your language doesn't? What if you're writing a markup language like HTML or Markdown?
+
+**Why not put iteration variables straight into your file names and folder names?**
 
 `nejiloopfiles` expands a source tree into an output tree. Put the marker
 `nejiloopfiles(lang)` in a folder name or a file name, and that folder or
@@ -15,7 +19,7 @@ out/en/index.html
 ```
 
 Because the tool never parses the files it expands, the very same marker
-works in HTML, Markdown, Pug or LaTeX. The data it repeats is the
+works in Pug or LaTeX. The data it repeats is the
 data that appears in the tree itself.
 
 It is a plain expander. It has no opinion about what it expands, what
@@ -53,11 +57,7 @@ OPTIONS:
     -V, --version        print version
 ```
 
-The source tree is expanded into the destination tree. A folder name, a file
-name or a file content that carries a `nejiloopfiles(X)` marker is expanded
-once per item of the variable; everything else is copied as it is. Files are
-read as bytes and only the marker is replaced, so the encoding does not
-matter.
+The source tree is expanded into the destination tree. A folder name or file name that carries a `nejiloopfiles(X)` marker is expanded once per item of the variable, and markers inside a file are replaced with the value; everything else is copied as it is. Files are read as bytes and only the marker is replaced, so the encoding does not matter.
 
 The destination directory is created if it does not exist, and its contents
 are never emptied. A file of the same name is overwritten, an existing folder
@@ -179,17 +179,13 @@ They are read as JSON (`"key": value`):
   single quotes are not valid JSON, so they are not read
 - keys must be quoted (`{"tagslug": "a"}`, not `{tagslug: "a"}`)
 - the value of a collected assignment is a string or an array of strings. An
-  object, a number and anything else is an error (only `{"lookup": "path"}`
-  in the configuration file may be an object)
+  object, a number, or anything else is an error (only `{"lookup": "path"}` in the configuration file may be an object)
 - comments (`// …` and `/* … */`, the same notation as JSONC) are ignored:
   a commented-out assignment contributes no item, and the braces inside it do
   not affect any other line
 
 The assignments of the other keys are left alone: their values are not read
-at all. The prefix that only removes the prefix — see
-[Object assignments](#object-assignments) — does not interpret its body
-either, so a JavaScript object with a number in it is fine as long as its
-key is not the name of the variable.
+at all. The `nejiloopfiles{...}` marker only removes its prefix and does not interpret the body either — see [Object assignments](#object-assignments) — so a JavaScript object with a number in it is fine as long as its key is not the name of the variable.
 
 ## Marker syntax
 
@@ -197,12 +193,11 @@ key is not the name of the variable.
 |---|---|
 | `nejiloopfiles()` | the item of the innermost loop (`nejiloopfiles(lang)nejiloopfiles()test.txt` → `jajatest.txt`) |
 | `nejiloopfiles(X)` | the current value of `X` (`nejiloopfiles(lang)` → `ja`) |
-| `nejiloopfiles(...X)` | every item of `X` as a `"a","b"` list (the outer quotes are dropped, so it dissolves into the string around it: `"nejiloopfiles(...lang)"` → `"ja","en"`) |
+| `nejiloopfiles(...X)` | every item of `X` as a `"a","b"` list (`["nejiloopfiles(...lang)"]` becomes `["ja","en"]`: the outer quotes are dropped, so it dissolves into the string around it) |
 | `nejiloopfiles{"x":"a"}` | the prefix only is removed; the body is left exactly as it is |
 | `nejiloopfilesa` | `nejiloopfiles` (the escape; the trailing `a` is consumed as the marker. Use it for the word `nejiloopfiles` itself) |
 
-Outside a loop there is no current value: the first item of the variable is
-used, and nothing at all if the variable was never resolved.
+Outside a loop there is no current value: the first item of the variable is used, and nothing at all if the variable has no items.
 
 ### Object assignments
 
@@ -408,7 +403,11 @@ This software is provided “as is”, without warranty of any kind.
 
 # nejiloopfiles (日本語)
 
-**1つのソースツリーを n 個のツリーに。フォルダ名もファイル名も。**
+皆さんは、1つのソースファイルから n 個のファイルを創ることってありますか？ プログラミング言語なら、amd64 と arm64、Linux と Windows と macOS 向けにビルドを出し分ける場面を思い浮かべると分かりやすいですね。
+
+けれどそれは、クロスプラットフォーム対応のコンパイラやライブラリがあればの話です。では、そうした仕組みがない言語だったらどうしますか？ HTML や Markdown のようなマークアップ言語ならどうしますか？
+
+**いっそ、ファイル名やフォルダ名にそのまま反復変数を入れてみませんか？**
 
 `nejiloopfiles` は、展開元ツリーを出力ツリーへ展開するツールです。フォルダ名やファイル名に `nejiloopfiles(lang)` を含ませておくと、そこが `lang` の各要素に展開されたものがそれぞれ作成されます。あるいはファイル内のどこかに `nejiloopfiles(lang)` を書いておくと、そこは現在の値になります。
 
@@ -419,7 +418,7 @@ out/ja/index.html
 out/en/index.html
 ```
 
-このツールは「nejiloopfiles」という文字列が含まれる部分以外、対象ファイルの構文を解析しません。そのため、HTML でも Markdown でも Pug でも LaTeX でも、まったく同じマーカーが使えます。繰り返すためのデータも、ツリーの中に書かれたものそのものです。
+このツールは「nejiloopfiles」という文字列が含まれる部分以外、対象ファイルの構文を解析しません。そのため、Pug でも LaTeX でも、まったく同じマーカーが使えます。繰り返すためのデータも、ツリーの中に書かれたものそのものです。
 
 あくまで単純な展開ツールであり、何を展開するか、結果を何でコンパイルするか、どこへ出力するかには一切関与しません。
 
@@ -447,7 +446,7 @@ OPTIONS:
     -V, --version        print version
 ```
 
-展開元ツリーを出力ツリーへ展開します。`nejiloopfiles(X)` マーカーを含むフォルダ名・ファイル名・ファイル内容は、変数の要素数だけ展開され、それ以外はそのままコピーされます。ファイルはバイト列として読み込み、マーカーの部分だけを置換するため、文字コードは問いません。
+展開元ツリーを出力ツリーへ展開します。フォルダ名・ファイル名に `nejiloopfiles(X)` マーカーがあれば変数の要素数だけ展開され、ファイル内のマーカーはその値に置換されます。それ以外はそのままコピーされます。ファイルはバイト列として読み込み、マーカーの部分だけを置換するため、文字コードは問いません。
 
 出力先ディレクトリが存在しない場合は自動で作成されますが、既存の中身が空にされることはありません。同名のファイルは上書きされ、既存のフォルダには中身がマージされます。前回の実行から残っているファイルもそのまま残ります。
 
@@ -532,7 +531,7 @@ src/lookup/
 - 収集される代入の値は文字列または文字列の配列です。オブジェクトや数値など、それ以外はエラーになります（設定ファイルの `{"lookup": "path"}` だけは特別にオブジェクトを使えます）
 - コメント（JSONC と同様の `// …` および `/* … */`）は無視されます。コメントアウトされた代入は要素として収集されず、その中の波括弧が他の行に影響することもありません
 
-ほかのキーの代入はそのまま残ります（値は読みません）。また、接頭辞だけを取り除く使い方（[オブジェクト代入](#オブジェクト代入)）は本体を解釈しないので、JavaScript のオブジェクトのように数字を含む中身でも、キーが変数名と一致しなければ問題ありません。
+ほかのキーの代入はそのまま残ります（値は読みません）。また、接頭辞だけを取り除く使い方（[オブジェクト代入](#オブジェクト代入)）は本体を解釈しないので、JavaScript のオブジェクトのように数値を含む中身でも、キーが変数名と一致しなければ問題ありません。
 
 ## マーカーの記法
 
@@ -540,11 +539,11 @@ src/lookup/
 |---|---|
 | `nejiloopfiles()` | 最も内側のループの現在の値（例：`nejiloopfiles(lang)nejiloopfiles()test.txt` → `jajatest.txt`） |
 | `nejiloopfiles(X)` | `X` の現在の値（例：`nejiloopfiles(lang)` → `ja`） |
-| `nejiloopfiles(...X)` | `X` の全要素を `"a","b"` 形式で展開（外側の引用符が外れるため、そのまま文字列の中に展開されます。例：`"nejiloopfiles(...lang)"` → `"ja","en"`） |
+| `nejiloopfiles(...X)` | `X` の全要素を `"a","b"` 形式で展開（`["nejiloopfiles(...lang)"]` → `["ja","en"]`。外側の引用符が外れて、そのまま文字列の中に展開されます） |
 | `nejiloopfiles{"x":"a"}` | 接頭辞だけを取り除き、中身は一切解釈せずそのまま残します |
 | `nejiloopfilesa` | `nejiloopfiles`（エスケープ記法。末尾の `a` が消費されて `nejiloopfiles` という語そのものになります。`nejiloopfiles` と文字通りに書きたいときに使います） |
 
-ループの外（ループ変数として使われていない場所）で `nejiloopfiles(X)` と書いた場合、現在の値は存在しないため、その変数の最初の値が入ります（変数が一度も解決されなければ空になります）。
+ループの外（ループ変数として使われていない場所）で `nejiloopfiles(X)` と書いた場合、現在の値は存在しないため、その変数の最初の値が入ります（要素が 0 件のときは空になります）。
 
 ### オブジェクト代入
 
