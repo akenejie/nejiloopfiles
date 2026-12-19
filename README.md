@@ -18,9 +18,12 @@ out/ja/index.html
 out/en/index.html
 ```
 
-Because the tool never parses the files it expands, the very same marker
-works in Pug or LaTeX. The data it repeats is the
-data that appears in the tree itself.
+Because the tool never parses the files it expands, it performs no
+conditionals and removes no unused code — it only passes variable values.
+Switching the actual content is left to languages with mixins, macros, or
+branches such as Pug, Readmix, or LaTeX, while the very same marker works
+across all of them. The data it repeats is the data that appears in the
+tree itself.
 
 It is a plain expander. It has no opinion about what it expands, what
 compiles the result, or where the result goes.
@@ -418,7 +421,7 @@ out/ja/index.html
 out/en/index.html
 ```
 
-このツールは「nejiloopfiles」という文字列が含まれる部分以外、対象ファイルの構文を解析しません。そのため、Pug でも LaTeX でも、まったく同じマーカーが使えます。繰り返すためのデータも、ツリーの中に書かれたものそのものです。
+このツールは「nejiloopfiles」という文字列が含まれる部分以外、対象ファイルの構文を解析しません。条件分岐や不要なコードの削除も行わず、変数の値を渡すだけに徹しています。中身の出し分けは Pug や Readmix、LaTeX のような mixin・マクロ・分岐を持つ言語側に任せつつ、どの言語でもまったく同じマーカーが使えます。繰り返すためのデータも、ツリーの中に書かれたものそのものです。
 
 あくまで単純な展開ツールであり、何を展開するか、結果を何でコンパイルするか、どこへ出力するかには一切関与しません。
 
@@ -480,7 +483,7 @@ OPTIONS:
 - 変数名をそのまま書いても参照にはなりません。`"lang2": "lang"` は `"lang"` という文字列 1 つとして扱われます
 - `lookup` のパスは展開元ツリーのルートを起点とし、**展開前のパスをそのまま**指定します。パス内のマーカーは単なるフォルダ名・ファイル名の一部として扱われるため、`nejiloopfiles(lang)/article` は展開元ツリーにあるマーカー付きのフォルダを指します。`"*"` を指定すると、展開元ツリー内のすべてのファイルを走査します
 
-エイリアスは、2つ目のループ変数を追加したいときに使います。
+エイリアスは、2つ目の反復変数を追加したいときに使います。
 
 ```json
 {
@@ -543,7 +546,7 @@ src/lookup/
 | `nejiloopfiles{"x":"a"}` | 接頭辞だけを取り除き、中身は一切解釈せずそのまま残します |
 | `nejiloopfilesa` | `nejiloopfiles`（エスケープ記法。末尾の `a` が消費されて `nejiloopfiles` という語そのものになります。`nejiloopfiles` と文字通りに書きたいときに使います） |
 
-ループの外（ループ変数として使われていない場所）で `nejiloopfiles(X)` と書いた場合、現在の値は存在しないため、その変数の最初の値が入ります（要素が 0 件のときは空になります）。
+ループの外（反復変数として使われていない場所）で `nejiloopfiles(X)` と書いた場合、現在の値は存在しないため、その変数の最初の値が入ります（要素が 0 件のときは空になります）。
 
 ### オブジェクト代入
 
