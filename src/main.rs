@@ -243,8 +243,18 @@ fn parse_pairs(obj: &str) -> Vec<(String, String)> {
 				continue;
 			}
 			break;
+		} else {
+			// 数値や true / false / null ���GES 値
+			let start = i;
+			while i < b.len() && !matches!(b[i], ',' | '}' | ']') {
+				i += 1;
+			}
+			let text: String = b[start..i].iter().collect();
+			let text = text.trim().to_string();
+			if !text.is_empty() {
+				out.push((key, text));
+			}
 		}
-		i += 1;
 	}
 	out
 }
@@ -410,12 +420,19 @@ fn resolve(st: &mut State, name: &str) -> Vec<String> {
 	items
 }
 
+// 設定ファイル自身はツリーの一部ではない。lookup でも読まない
+fn is_config_file(p: &Path) -> bool {
+	p.file_name()
+		.map(|n| n == "nejiloopfiles.json")
+		.unwrap_or(false)
+}
+
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
 	for e in fs::read_dir(dir).unwrap().filter_map(|e| e.ok()) {
 		let p = e.path();
 		if p.is_dir() {
 			collect_files(&p, out);
-		} else {
+		} else if !is_config_file(&p) {
 			out.push(p);
 		}
 	}
@@ -497,15 +514,16 @@ fn expand_name(
 	out
 }
 
-// 代入の値は文字列か配列だけ。オブジェクトはエラー
+// 代入の値は文字列か配列だけ。オブジェクトや数値はエラー
 fn assignment_value_error(key: &str, value: &str, place: &str) -> Option<String> {
-	if value.starts_with('{') {
+	// 文字列は引用符つきで返っている。配列は '[' で始まる
+	if value.starts_with('"') || value.starts_with('[') {
+		None
+	} else {
 		Some(format!(
 			"the value of \"{}\" must be a string or an array — {}",
 			key, place
 		))
-	} else {
-		None
 	}
 }
 
@@ -527,9 +545,6 @@ fn scan_file(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 				let code = strip_comments(line, &mut in_block);
 				for obj in nejiloop_objects(&code) {
 					for (k, v) in parse_pairs(&obj) {
-						if let Some(e) = assignment_value_error(&k, &v, &p.display().to_string()) {
-							fail(e);
-						}
 						pairs.push((k, v));
 					}
 				}
@@ -540,6 +555,11 @@ fn scan_file(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 	};
 	for (k, v) in &pairs {
 		if k == varname {
+			// 集められるのはキーが変数名と一致する代入だけ。
+			// その値の型は文字列か配列でなければならない
+			if let Some(e) = assignment_value_error(k, v, &p.display().to_string()) {
+				fail(e);
+			}
 			collect_value(v, items);
 		}
 	}
@@ -549,7 +569,7 @@ fn scan_file(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 fn scan_path(st: &mut State, p: &Path, varname: &str, items: &mut Vec<String>) {
 	if p.is_dir() {
 		scan_dir(st, p, varname, items);
-	} else if !is_excluded(st, p) {
+	} else if !is_excluded(st, p) && !is_config_file(p) {
 		scan_file(st, p, varname, items);
 	}
 }
@@ -570,7 +590,7 @@ fn scan_dir(st: &mut State, dir: &Path, varname: &str, items: &mut Vec<String>) 
 		.collect();
 	files.sort();
 	for p in files {
-		if is_excluded(st, &p) {
+		if is_excluded(st, &p) || is_config_file(&p) {
 			continue;
 		}
 		scan_file(st, &p, varname, items);
@@ -814,7 +834,8 @@ fn usage() -> String {
 	s.push_str("index.nejiloopfiles(lang).html becomes index.ja.html, and a name may\n");
 	s.push_str("hold more than one marker: nejiloopfiles(lang)nejiloopfiles()test.txt\n");
 	s.push_str("becomes jajatest.txt. Inside a file, nejiloopfiles(lang) becomes the\n");
-	s.push_str("current item. Folders may be nested, so\n");
+	s.push_str("current item; outside a loop there is no current value, and the\n");
+	s.push_str("first item of the variable is used. Folders may be nested, so\n");
 	s.push_str("nejiloopfiles(lang)/nejiloopfiles(lang2) with\n");
 	s.push_str("\"lang2\": \"nejiloopfiles(...lang)\" gives the four combinations\n");
 	s.push_str("ja/ja, ja/en, en/ja, en/en.\n");
@@ -828,21 +849,23 @@ fn usage() -> String {
 		),
 		(
 			"\"X\": {\"lookup\": \"path\"}",
-			"the items collected from the\n                                        nejiloopfiles{\"x\":1}\n                                        assignments under path. The path\n                                        is relative to the root of the\n                                        source tree, and is used as it\n                                        is, before the expansion. The\n                                        value may be an array of paths",
+			"the items collected from the\n                                        nejiloopfiles{\"x\":\"a\"}\n                                        assignments under path. The path\n                                        is relative to the root of the\n                                        source tree, and is used as it\n                                        is, before expansion. The\n                                        value may be an array of paths",
 		),
 		(
 			"\"exclude\": [\"png\",\"jpg\"]",
-			"a reserved key. The files with these\n                                        extensions are copied byte for byte:\n                                        the markers inside them are left\n                                        alone, and they are not read by a\n                                        lookup either",
+			"a reserved key. The files with these\n                                        extensions are copied byte for byte:\n                                        the markers inside them are left\n                                        alone, and they are not read by a\n                                        lookup either. The extension is\n                                        matched without regard to upper and\n                                        lower case, and the leading dot may\n                                        be left out",
 		),
 	] {
 		s.push_str(&format!("    {k:<33}{d}\n"));
 	}
 	s.push_str("\nAn assignment in a file is written as\n");
 	s.push_str("nejiloopfiles{\"x\": \"a\"} and is collected by the lookup\n");
-	s.push_str("of the same key. The value is a string or an array of strings; an object\n");
-	s.push_str("is an error. Several assignments may be written on one line. The\n");
-	s.push_str("files directly under the path are read, in name order, whatever their\n");
-	s.push_str("encoding is.\n");
+	s.push_str("of the same key. The value of a collected assignment is a string or\n");
+	s.push_str("an array of strings; an object, a number and anything else is an error.\n");
+	s.push_str("The assignments of the other keys are left alone. Several assignments\n");
+	s.push_str("may be written on one line. The files directly under the path are read,\n");
+	s.push_str("in name order, whatever their encoding is. With \"*\" the whole source\n");
+	s.push_str("tree is walked; the configuration file itself is not read.\n");
 	s.push_str("\nAn unknown variable, a broken configuration file or a missing lookup is an\n");
 	s.push_str("error: the message goes to stderr and the exit status is 1.\n");
 	s.push_str("\nEXAMPLE:\n    $ nejiloopfiles --input src --output out\n");
@@ -976,9 +999,15 @@ fn main() {
 				vec![lookup.trim_matches('"').to_string()]
 			};
 			st.defs.insert(k, VarDef::Scan(dirs));
-		} else {
+		} else if v.starts_with('"') {
 			st.defs
 				.insert(k, VarDef::Alias(v.trim_matches('"').to_string()));
+		} else {
+			fail(format!(
+				"the value of \"{}\" must be a string, an array, or {{\"lookup\": \"path\"}} — {}",
+				k,
+				cfg_path.display()
+			));
 		}
 	}
 
